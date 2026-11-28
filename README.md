@@ -1,27 +1,29 @@
 # Weather Station
 
-Mini estação meteorológica com **ESP32-C3 Super Mini** e tela **TFT 2.25" ST7789P3 (76x284)**, feita para ficar embutida num filtro de linha e alimentada pela saída USB 5 V dele.
+A mini weather station built with an **ESP32-C3 Super Mini** and a **2.25" ST7789P3 TFT (76x284)**, designed to be embedded in a power strip and powered from its 5 V USB output.
 
-Mostra em 4 caixas coloridas (grade 2x2):
+It shows four colored boxes in a 2x2 grid:
 
-| Caixa | Dado | Fonte |
+| Label | Data | Source |
 |---|---|---|
-| TEMP | Temperatura (°C) | [Open-Meteo](https://open-meteo.com) |
-| UMID | Umidade relativa (%) | Open-Meteo |
-| SENS | Sensação térmica (°C) | Open-Meteo |
-| HORA | Hora (HH:MM, dois-pontos piscando) | NTP |
+| TEMP | Temperature (°C) | [Open-Meteo](https://open-meteo.com) |
+| UMID | Relative humidity (%) | Open-Meteo |
+| SENS | Feels-like temperature (°C) | Open-Meteo |
+| HORA | Time (HH:MM, blinking colon) | NTP |
 
-Não precisa de sensor nem de chave de API: o clima vem da internet (Open-Meteo é grátis e sem cadastro) e é atualizado a cada 10 minutos (1 minuto se falhar). O Wi-Fi reconecta sozinho se cair.
+The on-screen labels are in Portuguese; change `LABELS` in the sketch if you prefer others (4 characters each).
 
-## Material
+No sensors and no API key are needed. Weather comes from Open-Meteo (free, no sign-up) and refreshes every 10 minutes, or after 1 minute if a request fails. Wi-Fi reconnects on its own if it drops.
+
+## Hardware
 
 - ESP32-C3 Super Mini
-- Módulo TFT 2.25" ST7789P3 76x284 (8 pinos: GND, VCC, SCL, SDA, RST, DC, CS, BL)
-- Fonte 5 V (carregador USB ou saída USB de um filtro de linha)
+- 2.25" ST7789P3 76x284 TFT module (8 pins: GND, VCC, SCL, SDA, RST, DC, CS, BL)
+- 5 V supply (USB charger or the USB output of a power strip)
 
-## Ligações
+## Wiring
 
-| Tela | ESP32-C3 |
+| Display | ESP32-C3 |
 |---|---|
 | GND | G |
 | VCC | 3V3 |
@@ -32,39 +34,39 @@ Não precisa de sensor nem de chave de API: o clima vem da internet (Open-Meteo 
 | CS | GPIO 7 |
 | BL | **G (GND)** |
 
-Alimentação: 5 V da fonte no pino **5V** da ESP e GND no **G**.
+Power: 5 V from the supply to the ESP's **5V** pin, ground to **G**.
 
-### Observações importantes
+### Gotchas
 
-- **Luz de fundo invertida:** neste módulo o BL acende em nível **baixo**. Com o BL no 3,3 V a imagem fica quase invisível; ligue o BL no GND.
-- **VCC da tela em 3,3 V:** o módulo tem regulador próprio e aceita 5 V, mas aí o regulador esquenta à toa. No 3,3 V o brilho é o mesmo.
-- **Não alimente pelos pinos e pelo USB ao mesmo tempo:** a maioria das C3 Super Mini não tem diodo separando os dois. Para gravar, desligue a fonte externa.
-- **Wi-Fi da C3 Super Mini:** a antena dessas placas costuma falhar em potência máxima; o código usa `WiFi.setTxPower(WIFI_POWER_8_5dBm)`.
-- Evite GPIO 2, 8 e 9 (strapping) e 20/21 (UART) para outras ligações.
-- Se montar dentro de um filtro de linha: solde com ele fora da tomada, pegue 5 V e GND só do lado da saída USB e isole a placa dos contatos de 127/220 V.
+- **Active-low backlight:** on this module BL turns the backlight on when pulled **low**. With BL on 3.3 V the image is barely visible; tie BL to GND.
+- **Display VCC on 3.3 V:** the module has its own regulator and accepts 5 V, but that only makes the regulator run hot. Brightness is the same on 3.3 V.
+- **Don't power from the pins and USB at the same time:** most C3 Super Mini boards have no diode between the two. Disconnect the external supply before flashing.
+- **C3 Super Mini Wi-Fi:** the antenna on these boards often fails at full power; the sketch uses `WiFi.setTxPower(WIFI_POWER_8_5dBm)`.
+- Avoid GPIO 2, 8 and 9 (strapping pins) and 20/21 (UART) for other connections.
+- If you build it into a power strip: solder with it unplugged, take 5 V and GND only from the USB output side, and insulate the board from the 110/220 V contacts.
 
-## Configuração
+## Setup
 
-1. Instale na Arduino IDE:
-   - Placas: **esp32** (Espressif), versão 3.x
-   - Biblioteca: **GFX Library for Arduino** (moononournation)
-2. Copie `WeatherStation/config.example.h` para `WeatherStation/config.h` e preencha:
-   - nome e senha da rede Wi-Fi (2.4 GHz)
-   - latitude e longitude do local
-   - fuso horário (padrão: UTC-3)
-3. Placa: **ESP32C3 Dev Module**, com **USB CDC On Boot: Enabled** (para ver o monitor serial pela USB).
-4. Grave e abra o monitor serial em 115200 para acompanhar a conexão e as leituras.
+1. In the Arduino IDE, install:
+   - Boards: **esp32** by Espressif, version 3.x
+   - Library: **GFX Library for Arduino** by moononournation
+2. Copy `WeatherStation/config.example.h` to `WeatherStation/config.h` and fill in:
+   - Wi-Fi network name and password (2.4 GHz)
+   - latitude and longitude of your location
+   - time zone (default: UTC-3)
+3. Board: **ESP32C3 Dev Module**, with **USB CDC On Boot: Enabled** (so the serial monitor works over USB).
+4. Upload, then open the serial monitor at 115200 baud to follow the connection and readings.
 
-`config.h` está no `.gitignore`, então a sua senha não vai para o repositório.
+`config.h` is in `.gitignore`, so your password never ends up in the repository.
 
-## Ajustes da tela
+## Display tuning
 
-No começo do `WeatherStation.ino`:
+At the top of `WeatherStation.ino`:
 
-- `ROTACAO = 1`: troque para `3` se a imagem ficar de cabeça para baixo.
-- `INVERTE_CORES = false`: troque para `true` se o fundo ficar branco.
-- Offsets `82, 18`: a memória do ST7789 é 240x320 e a área visível 76x284 fica no meio. Ajuste se aparecer chuvisco em alguma borda.
+- `ROTATION = 1`: set to `3` if the image is upside down.
+- `INVERT_COLORS = false`: set to `true` if the background turns white.
+- Offsets `82, 18`: the ST7789 RAM is 240x320 and the visible 76x284 area sits in the middle. Adjust them if a noisy stripe appears along an edge.
 
-## Uso de memória
+## Memory usage
 
-Cerca de 1,18 MB (90%) da partição padrão de 1,3 MB.
+About 1.18 MB (90%) of the default 1.3 MB app partition.

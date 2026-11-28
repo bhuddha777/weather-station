@@ -11,10 +11,10 @@
 #define GREEN   0x07E0
 #define ORANGE  0xFD20
 
-// Wi-Fi e localização ficam em config.h (copie config.example.h para config.h)
+// Wi-Fi credentials and location live in config.h (copy config.example.h to config.h)
 #include "config.h"
 
-// ---------- Pinos da tela ----------
+// ---------- Display pins ----------
 #define TFT_SCK   4
 #define TFT_MOSI  6
 #define TFT_CS    7
@@ -22,169 +22,170 @@
 #define TFT_RST   10
 
 Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCK, TFT_MOSI, -1, FSPI);
-// Tela 2.25" ST7789P3 76x284: o chip tem memória 240x320, a área visível fica no meio
-// (offset de coluna (240-76)/2 = 82 e de linha (320-284)/2 = 18).
-// Rotação 1 = deitada; se ficar de cabeça para baixo, troque para 3.
-// Se aparecer uma faixa de chuvisco na borda, ajuste os offsets 82/18.
-const uint8_t ROTACAO = 1;
-// Este painel já vem com as cores certas sem inversão; se o fundo ficar branco, troque para true.
-const bool INVERTE_CORES = false;
-Arduino_GFX *gfx = new Arduino_ST7789(bus, TFT_RST, ROTACAO, INVERTE_CORES, 76, 284, 82, 18, 82, 18);
-const int16_t TELA_L = 284;
-const int16_t TELA_A = 76;
+// 2.25" ST7789P3 76x284: the controller has 240x320 RAM and the visible area sits in the middle
+// (column offset (240-76)/2 = 82, row offset (320-284)/2 = 18).
+// Rotation 1 = landscape; if the image is upside down, use 3.
+// If a noisy stripe shows up along an edge, adjust the 82/18 offsets.
+const uint8_t ROTATION = 1;
+// This panel shows correct colors without inversion; if the background turns white, set to true.
+const bool INVERT_COLORS = false;
+Arduino_GFX *gfx = new Arduino_ST7789(bus, TFT_RST, ROTATION, INVERT_COLORS, 76, 284, 82, 18, 82, 18);
+const int16_t SCREEN_W = 284;
+const int16_t SCREEN_H = 76;
 
-// ---------- 4 caixas em grade 2x2: rótulo pequeno à esquerda, valor grande à direita ----------
-const int16_t MARGEM = 2;
-const int16_t CAIXA_L = (TELA_L - 3 * MARGEM) / 2;   // 139 px
-const int16_t CAIXA_A = (TELA_A - 3 * MARGEM) / 2;   // 35 px
-const uint8_t ROTULO_SIZE = 1;                       // 6x8 px por letra
-const uint8_t VALOR_SIZE = 3;                        // 18x24 px por letra
+// ---------- 4 boxes in a 2x2 grid: small label on the left, large value on the right ----------
+const int16_t MARGIN = 2;
+const int16_t BOX_W = (SCREEN_W - 3 * MARGIN) / 2;   // 139 px
+const int16_t BOX_H = (SCREEN_H - 3 * MARGIN) / 2;   // 35 px
+const uint8_t LABEL_SIZE = 1;                        // 6x8 px per character
+const uint8_t VALUE_SIZE = 3;                        // 18x24 px per character
 const int16_t PADDING = 6;
-const int16_t VALOR_X0 = PADDING + 4 * 6 * ROTULO_SIZE + 2;   // onde começa a área do valor
+const int16_t VALUE_X0 = PADDING + 4 * 6 * LABEL_SIZE + 2;   // where the value area starts
 
-enum Caixa { CX_TEMP, CX_UMID, CX_SENS, CX_HORA, NUM_CAIXAS };
-const char *ROTULOS[NUM_CAIXAS] = { "TEMP", "UMID", "SENS", "HORA" };
-const uint16_t CORES[NUM_CAIXAS] = { CYAN, GREEN, YELLOW, ORANGE };
-char valorDesenhado[NUM_CAIXAS][12];
+enum Box { BOX_TEMP, BOX_HUMIDITY, BOX_FEELS_LIKE, BOX_TIME, NUM_BOXES };
+// On-screen labels (4 characters each)
+const char *LABELS[NUM_BOXES] = { "TEMP", "UMID", "SENS", "HORA" };
+const uint16_t COLORS[NUM_BOXES] = { CYAN, GREEN, YELLOW, ORANGE };
+char drawnValue[NUM_BOXES][12];
 
-// ---------- Clima da internet (Open-Meteo, grátis, sem cadastro) ----------
-float temperatura = NAN;
-float umidade = NAN;
-float sensacao = NAN;
-unsigned long ultimoClima = 0;
-bool climaJaTentou = false;
-unsigned long intervaloClima = 0;           // 10 min se deu certo, 1 min se falhou
-const unsigned long CLIMA_OK = 10UL * 60 * 1000;
-const unsigned long CLIMA_FALHOU = 60UL * 1000;
+// ---------- Weather from the internet (Open-Meteo: free, no API key) ----------
+float temperature = NAN;
+float humidity = NAN;
+float feelsLike = NAN;
+unsigned long lastWeather = 0;
+bool weatherTried = false;
+unsigned long weatherInterval = 0;          // 10 min after success, 1 min after failure
+const unsigned long WEATHER_OK = 10UL * 60 * 1000;
+const unsigned long WEATHER_FAILED = 60UL * 1000;
 
-// ---------- Relógio ----------
-unsigned long ultimoRelogio = 0;
-bool dosPontos = true;
+// ---------- Clock ----------
+unsigned long lastClock = 0;
+bool colonOn = true;
 
-// Se o Wi-Fi cair, tenta reconectar a cada 30 segundos
-unsigned long ultimaTentativaWiFi = 0;
-void verificaWiFi() {
+// If Wi-Fi drops, try to reconnect every 30 seconds
+unsigned long lastWiFiAttempt = 0;
+void checkWiFi() {
   if (WiFi.status() == WL_CONNECTED) return;
-  if (millis() - ultimaTentativaWiFi < 30000) return;
-  ultimaTentativaWiFi = millis();
-  Serial.println("Reconectando Wi-Fi...");
+  if (millis() - lastWiFiAttempt < 30000) return;
+  lastWiFiAttempt = millis();
+  Serial.println("Reconnecting Wi-Fi...");
   WiFi.disconnect();
-  WiFi.begin(WIFI_SSID, WIFI_SENHA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
 }
 
-// Baixa uma página da internet; devolve "" se falhar
-String baixa(const String &url) {
+// Downloads a web page; returns "" on failure
+String download(const String &url) {
   HTTPClient http;
   http.setTimeout(5000);
   http.begin(url);
-  int codigo = http.GET();
-  String corpo = (codigo == 200) ? http.getString() : "";
+  int code = http.GET();
+  String body = (code == 200) ? http.getString() : "";
   http.end();
-  Serial.printf("GET %s -> %d\n", url.c_str(), codigo);
-  return corpo;
+  Serial.printf("GET %s -> %d\n", url.c_str(), code);
+  return body;
 }
 
-// Acha "chave" no JSON a partir da posição "de" e lê o número logo depois
-bool numeroDepois(const String &json, int de, const char *chave, float &saida) {
-  if (de < 0) return false;
-  int i = json.indexOf(chave, de);
+// Finds "key" in the JSON starting at position "from" and reads the number right after it
+bool numberAfter(const String &json, int from, const char *key, float &out) {
+  if (from < 0) return false;
+  int i = json.indexOf(key, from);
   if (i < 0) return false;
-  i += strlen(chave);
+  i += strlen(key);
   while (i < (int)json.length() && json[i] == ' ') i++;
   if (i >= (int)json.length() || json[i] == 'n') return false;  // "null"
-  saida = json.substring(i, i + 16).toFloat();
+  out = json.substring(i, i + 16).toFloat();
   return true;
 }
 
-bool atualizaClima() {
+bool fetchWeather() {
   if (WiFi.status() != WL_CONNECTED) return false;
 
   String url = "http://api.open-meteo.com/v1/forecast?latitude=" + String(LATITUDE, 4) +
                "&longitude=" + String(LONGITUDE, 4) +
                "&current=temperature_2m,relative_humidity_2m,apparent_temperature"
                "&timezone=auto";
-  String json = baixa(url);
+  String json = download(url);
   if (json.length() == 0) return false;
 
-  // Os nomes aparecem também em "current_units", então busca dentro do bloco "current"
-  int atual = json.indexOf("\"current\":{");
-  float t, h, s;
-  bool ok = numeroDepois(json, atual, "\"temperature_2m\":", t) &&
-            numeroDepois(json, atual, "\"relative_humidity_2m\":", h) &&
-            numeroDepois(json, atual, "\"apparent_temperature\":", s);
+  // The same names also appear in "current_units", so search inside the "current" block
+  int current = json.indexOf("\"current\":{");
+  float t, h, f;
+  bool ok = numberAfter(json, current, "\"temperature_2m\":", t) &&
+            numberAfter(json, current, "\"relative_humidity_2m\":", h) &&
+            numberAfter(json, current, "\"apparent_temperature\":", f);
   if (!ok) return false;
-  temperatura = t;
-  umidade = h;
-  sensacao = s;
-  Serial.printf("Clima: %.1f C, %.0f %%, sensacao %.1f C\n", t, h, s);
+  temperature = t;
+  humidity = h;
+  feelsLike = f;
+  Serial.printf("Weather: %.1f C, %.0f %%, feels like %.1f C\n", t, h, f);
   return true;
 }
 
-void verificaClima() {
-  if (climaJaTentou && millis() - ultimoClima < intervaloClima) return;
-  climaJaTentou = true;
-  ultimoClima = millis();
-  intervaloClima = atualizaClima() ? CLIMA_OK : CLIMA_FALHOU;
+void checkWeather() {
+  if (weatherTried && millis() - lastWeather < weatherInterval) return;
+  weatherTried = true;
+  lastWeather = millis();
+  weatherInterval = fetchWeather() ? WEATHER_OK : WEATHER_FAILED;
 }
 
-int16_t caixaX(Caixa c) { return MARGEM + (c % 2) * (CAIXA_L + MARGEM); }
-int16_t caixaY(Caixa c) { return MARGEM + (c / 2) * (CAIXA_A + MARGEM); }
+int16_t boxX(Box b) { return MARGIN + (b % 2) * (BOX_W + MARGIN); }
+int16_t boxY(Box b) { return MARGIN + (b / 2) * (BOX_H + MARGIN); }
 
-void desenhaMoldura(Caixa c) {
-  gfx->drawRoundRect(caixaX(c), caixaY(c), CAIXA_L, CAIXA_A, 6, CORES[c]);
-  gfx->drawRoundRect(caixaX(c) + 1, caixaY(c) + 1, CAIXA_L - 2, CAIXA_A - 2, 5, CORES[c]);
-  // Rótulo pequeno, centralizado na altura, encostado à esquerda
-  gfx->setTextColor(CORES[c]);
-  gfx->setTextSize(ROTULO_SIZE);
-  gfx->setCursor(caixaX(c) + PADDING, caixaY(c) + (CAIXA_A - 8 * ROTULO_SIZE) / 2);
-  gfx->print(ROTULOS[c]);
-  valorDesenhado[c][0] = '\0';
+void drawFrame(Box b) {
+  gfx->drawRoundRect(boxX(b), boxY(b), BOX_W, BOX_H, 6, COLORS[b]);
+  gfx->drawRoundRect(boxX(b) + 1, boxY(b) + 1, BOX_W - 2, BOX_H - 2, 5, COLORS[b]);
+  // Small label, vertically centered, aligned to the left
+  gfx->setTextColor(COLORS[b]);
+  gfx->setTextSize(LABEL_SIZE);
+  gfx->setCursor(boxX(b) + PADDING, boxY(b) + (BOX_H - 8 * LABEL_SIZE) / 2);
+  gfx->print(LABELS[b]);
+  drawnValue[b][0] = '\0';
 }
 
-// Redesenha o valor (alinhado à direita) só se mudou; com o mesmo tamanho, escreve por cima sem apagar (não pisca)
-void atualizaValor(Caixa c, const char *novo) {
-  if (strcmp(novo, valorDesenhado[c]) == 0) return;
-  int16_t y = caixaY(c) + (CAIXA_A - 8 * VALOR_SIZE) / 2;
-  if (strlen(novo) != strlen(valorDesenhado[c])) {
-    gfx->fillRect(caixaX(c) + VALOR_X0, y, CAIXA_L - VALOR_X0 - 3, 8 * VALOR_SIZE, BLACK);
+// Redraws the value (right-aligned) only when it changes; with the same length it overwrites in place (no flicker)
+void updateValue(Box b, const char *value) {
+  if (strcmp(value, drawnValue[b]) == 0) return;
+  int16_t y = boxY(b) + (BOX_H - 8 * VALUE_SIZE) / 2;
+  if (strlen(value) != strlen(drawnValue[b])) {
+    gfx->fillRect(boxX(b) + VALUE_X0, y, BOX_W - VALUE_X0 - 3, 8 * VALUE_SIZE, BLACK);
   }
-  int16_t largura = strlen(novo) * 6 * VALOR_SIZE;
-  gfx->setTextColor(CORES[c], BLACK);
-  gfx->setTextSize(VALOR_SIZE);
-  gfx->setCursor(caixaX(c) + CAIXA_L - PADDING - largura, y);
-  gfx->print(novo);
-  strncpy(valorDesenhado[c], novo, sizeof(valorDesenhado[c]) - 1);
+  int16_t width = strlen(value) * 6 * VALUE_SIZE;
+  gfx->setTextColor(COLORS[b], BLACK);
+  gfx->setTextSize(VALUE_SIZE);
+  gfx->setCursor(boxX(b) + BOX_W - PADDING - width, y);
+  gfx->print(value);
+  strncpy(drawnValue[b], value, sizeof(drawnValue[b]) - 1);
 }
 
-void atualizaClimaNaTela() {
-  char texto[12];
-  if (isnan(temperatura)) snprintf(texto, sizeof(texto), "--");
-  else snprintf(texto, sizeof(texto), "%.1fC", temperatura);
-  atualizaValor(CX_TEMP, texto);
+void showWeather() {
+  char text[12];
+  if (isnan(temperature)) snprintf(text, sizeof(text), "--");
+  else snprintf(text, sizeof(text), "%.1fC", temperature);
+  updateValue(BOX_TEMP, text);
 
-  if (isnan(umidade)) snprintf(texto, sizeof(texto), "--");
-  else snprintf(texto, sizeof(texto), "%.0f%%", umidade);
-  atualizaValor(CX_UMID, texto);
+  if (isnan(humidity)) snprintf(text, sizeof(text), "--");
+  else snprintf(text, sizeof(text), "%.0f%%", humidity);
+  updateValue(BOX_HUMIDITY, text);
 
-  if (isnan(sensacao)) snprintf(texto, sizeof(texto), "--");
-  else snprintf(texto, sizeof(texto), "%.1fC", sensacao);
-  atualizaValor(CX_SENS, texto);
+  if (isnan(feelsLike)) snprintf(text, sizeof(text), "--");
+  else snprintf(text, sizeof(text), "%.1fC", feelsLike);
+  updateValue(BOX_FEELS_LIKE, text);
 }
 
-void atualizaRelogio() {
-  if (millis() - ultimoRelogio < 1000) return;
-  ultimoRelogio = millis();
+void updateClock() {
+  if (millis() - lastClock < 1000) return;
+  lastClock = millis();
 
   struct tm info;
-  char texto[12];
+  char text[12];
   if (!getLocalTime(&info, 0)) {
-    snprintf(texto, sizeof(texto), "--:--");   // ainda sem hora da internet
+    snprintf(text, sizeof(text), "--:--");   // no time from NTP yet
   } else {
-    dosPontos = !dosPontos;
-    snprintf(texto, sizeof(texto), dosPontos ? "%02d:%02d" : "%02d %02d", info.tm_hour, info.tm_min);
+    colonOn = !colonOn;
+    snprintf(text, sizeof(text), colonOn ? "%02d:%02d" : "%02d %02d", info.tm_hour, info.tm_min);
   }
-  atualizaValor(CX_HORA, texto);
+  updateValue(BOX_TIME, text);
 }
 
 void setup() {
@@ -193,27 +194,27 @@ void setup() {
   gfx->begin();
   gfx->fillScreen(BLACK);
   gfx->setTextWrap(false);
-  for (int c = 0; c < NUM_CAIXAS; c++) desenhaMoldura((Caixa)c);
-  atualizaClimaNaTela();
-  atualizaRelogio();
+  for (int b = 0; b < NUM_BOXES; b++) drawFrame((Box)b);
+  showWeather();
+  updateClock();
 
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_SENHA);
-  // A antena da C3 Super Mini falha com potência máxima; 8.5 dBm resolve na maioria das placas
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  // The C3 Super Mini antenna fails at full power; 8.5 dBm works on most boards
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
   unsigned long t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) {
     delay(250);
   }
-  Serial.println(WiFi.status() == WL_CONNECTED ? "Wi-Fi conectado" : "Wi-Fi falhou (tenta de novo sozinho)");
+  Serial.println(WiFi.status() == WL_CONNECTED ? "Wi-Fi connected" : "Wi-Fi failed (will keep retrying)");
 
-  // Sincroniza a hora com a internet (o ESP32 continua sincronizando em segundo plano)
+  // Sync time over NTP (the ESP32 keeps re-syncing in the background)
   configTime(GMT_OFFSET, DST_OFFSET, "pool.ntp.org", "a.st1.ntp.br");
 }
 
 void loop() {
-  verificaClima();
-  atualizaClimaNaTela();
-  atualizaRelogio();
-  verificaWiFi();
+  checkWeather();
+  showWeather();
+  updateClock();
+  checkWiFi();
 }

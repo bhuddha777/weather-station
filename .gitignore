@@ -1,7 +1,7 @@
-# Dados pessoais (Wi-Fi e localização)
+# Personal data (Wi-Fi credentials and location)
 WeatherStation/config.h
 
-# Build
+# Build output
 build/
 *.bin
 *.elf
